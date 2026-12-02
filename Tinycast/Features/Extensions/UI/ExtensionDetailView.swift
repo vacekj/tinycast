@@ -474,19 +474,20 @@ private struct ExtensionMarkdownImage: View {
 
     var body: some View {
         Group {
-            if let image {
-                Group {
-                    if image.isAnimated {
-                        AnimatedImageView(image: image)
-                    } else {
-                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+            if let image, let width = maxWidth {
+                // An asked-for width wider than the pane scrolls sideways rather than shrinking.
+                ViewThatFits(in: .horizontal) {
+                    pinned(image, width: width)
+                    ScrollView(.horizontal) {
+                        pinned(image, width: width).hideNativeScrollers()
                     }
                 }
-                .frame(
-                    maxWidth: maxWidth ?? (size == nil ? image.size.width : .infinity), maxHeight: maxHeight
-                )
-                .clipShape(RoundedRectangle(cornerRadius: metrics.radius.menu, style: .continuous))
                 .frame(maxWidth: .infinity)
+            } else if let image {
+                drawn(image)
+                    .frame(maxWidth: size == nil ? image.size.width : .infinity, maxHeight: maxHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: metrics.radius.menu, style: .continuous))
+                    .frame(maxWidth: .infinity)
             } else {
                 RoundedRectangle(cornerRadius: metrics.radius.menu, style: .continuous)
                     .fill(ExtensionColors.detailCardFill)
@@ -508,6 +509,21 @@ private struct ExtensionMarkdownImage: View {
 
     private var source: ExtensionImage.Source {
         url.scheme == "data" ? .inline(url) : .remote(url)
+    }
+
+    @ViewBuilder private func drawn(_ image: NSImage) -> some View {
+        if image.isAnimated {
+            AnimatedImageView(image: image)
+        } else {
+            Image(nsImage: image).resizable().scaledToFit()
+        }
+    }
+
+    private func pinned(_ image: NSImage, width: CGFloat) -> some View {
+        let natural = image.size.width > 0 ? width * image.size.height / image.size.width : 0
+        return drawn(image)
+            .frame(width: width, height: min(natural, maxHeight))
+            .clipShape(RoundedRectangle(cornerRadius: metrics.radius.menu, style: .continuous))
     }
 
     private var size: ExtensionImageSize? { ExtensionImageSize(url: url) }
