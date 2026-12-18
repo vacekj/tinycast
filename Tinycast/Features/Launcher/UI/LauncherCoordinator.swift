@@ -66,7 +66,7 @@ final class LauncherCoordinator {
         _ app: AppEntry, searchQuery: String? = nil, arguments: [String: String] = [:]
     ) {
         // A category word is no search for the row: learning it would rank the row under "s".
-        if !CommandCatalog.isQueryDriven(app) {
+        if !CommandCatalog.isQueryDriven(app), app.kind != .browser {
             let term = searchQuery.flatMap {
                 AppEntry.Kind.matching(by: LauncherOrder.CategoryQuery($0)).contains(app.kind) ? nil : $0
             }
@@ -153,6 +153,8 @@ final class LauncherCoordinator {
         case .systemSettings:
             guard let bundleID = app.bundleID else { return }
             AppLauncher.openSettingsPane(bundleID: bundleID)
+        case .browser:
+            BraveIndex.shared.open(app)
         case .snippet:
             guard let snippetID = StoredSnippet.id(fromEntryID: app.id) else { return }
             snippetCoordinator.expandSnippet(id: snippetID, target: previous)

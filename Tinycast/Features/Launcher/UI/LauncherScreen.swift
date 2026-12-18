@@ -85,6 +85,8 @@ struct LauncherScreen: PaletteScreen {
             results.insert(browser, at: 0)
             matchCount += 1
         }
+        // After every indexed hit, in their own section: a page never outranks an app or command.
+        if pinned == nil { results.append(contentsOf: BraveIndex.shared.entries(for: vm.query)) }
         // No card over a pinned row: its fields hang off the selection, which must start on it.
         let calc =
             pinned == nil

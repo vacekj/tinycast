@@ -16,6 +16,8 @@ struct AppEntry: Identifiable, Hashable, Sendable {
         case appleShortcut
         case extensionCommand
         case meeting
+        /// A Brave tab, bookmark or history page, answering one query; see `BraveIndex`.
+        case browser
 
         var descriptor: KindDescriptor {
             switch self {
@@ -90,6 +92,11 @@ struct AppEntry: Identifiable, Hashable, Sendable {
                 return KindDescriptor(
                     label: "Meeting", sectionTitle: "Meetings",
                     openVerb: "Join Meeting", canHideFromSearch: false,
+                    canRevealInFinder: false, canDragOut: false, isSymbolIcon: true, rankPriority: 1)
+            case .browser:
+                return KindDescriptor(
+                    label: "Brave", sectionTitle: "Brave",
+                    openVerb: "Open in Brave", canHideFromSearch: false,
                     canRevealInFinder: false, canDragOut: false, isSymbolIcon: true, rankPriority: 1)
             }
         }
@@ -176,7 +183,7 @@ struct AppEntry: Identifiable, Hashable, Sendable {
         case .command, .quickAction, .customCommand, .systemAction, .windowCommand, .windowLayout,
             .windowRoom, .quicklink, .appleShortcut, .snippet:
             return HotKeyAction(entryID: id)
-        case .extensionCommand, .meeting:
+        case .extensionCommand, .meeting, .browser:
             return nil
         }
     }
@@ -222,6 +229,7 @@ struct AppEntry: Identifiable, Hashable, Sendable {
         case .customCommand:
             return .tile(symbol: symbolName ?? CustomCommand.sfSymbol, tint: SettingsTab.commands.tint)
         case .meeting: return .tile(symbol: symbolName ?? "video.fill", tint: SettingsTab.calendar.tint)
+        case .browser: return .tile(symbol: symbolName ?? "globe", tint: .orange)
         case .application, .systemSettings, .appleShortcut, .extensionCommand:
             return .symbol(symbolName ?? "questionmark")
         }
