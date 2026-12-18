@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SQLite3
+import os
 
 /// Brave's open tabs, bookmarks and history, answered as launcher rows at the top level.
 ///
@@ -12,6 +13,7 @@ import SQLite3
 @Observable
 final class BraveIndex {
     static let shared = BraveIndex()
+    nonisolated private static let log = Logger(subsystem: "com.tinycast", category: "BraveSearch")
 
     nonisolated static let bundleID = "com.brave.Browser"
     static let entryPrefix = "brave:"
@@ -126,6 +128,9 @@ final class BraveIndex {
 
     // MARK: - Loading
 
+    /// Loads ahead of the first search, so the first query has something to match.
+    func prewarm() { if isInstalled { refreshIfStale() } }
+
     private func refreshIfStale() {
         let now = Date()
         if !loadingTabs, now.timeIntervalSince(tabsLoadedAt) > tabsStaleAfter {
@@ -159,12 +164,14 @@ final class BraveIndex {
         }
         // One flat list, fields separated by tabs and records by newlines: one Apple Event in all.
         let source = """
+            set sep to character id 9
+            set nl to character id 10
             set out to ""
             tell application id "\(bundleID)"
                 repeat with w in windows
                     set wid to id of w
                     repeat with t in tabs of w
-                        set out to out & wid & tab & (id of t) & tab & (URL of t) & tab & (title of t) & linefeed
+                        set out to out & wid & sep & (id of t) & sep & (URL of t) & sep & (title of t) & nl
                     end repeat
                 end repeat
             end tell
@@ -172,6 +179,7 @@ final class BraveIndex {
             """
         var error: NSDictionary?
         guard let text = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue else {
+            log.error("tabs failed: \(String(describing: error), privacy: .public)")
             return []
         }
         return text.split(separator: "\n").compactMap { line in
@@ -184,7 +192,11 @@ final class BraveIndex {
     nonisolated private static func profiles() -> [URL] {
         let root = FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Library/Application Support/BraveSoftware/Brave-Browser", directoryHint: .isDirectory)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        let names: [String]
+        do { names = try FileManager.default.contentsOfDirectory(atPath: root.path) } catch {
+            log.error("profiles: \(error.localizedDescription, privacy: .public) at \(root.path, privacy: .public)")
+            return []
+        }
         return names.filter { $0 == "Default" || $0.hasPrefix("Profile ") }.sorted()
             .map { root.appending(path: $0, directoryHint: .isDirectory) }
     }
@@ -226,7 +238,10 @@ final class BraveIndex {
             for suffix in ["-wal", "-shm"] where fm.fileExists(atPath: file.path + suffix) {
                 try fm.copyItem(atPath: file.path + suffix, toPath: copy.path + suffix)
             }
-        } catch { return [] }
+        } catch {
+            log.error("history copy: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
 
         var db: OpaquePointer?
         guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [] }
@@ -237,7 +252,10 @@ final class BraveIndex {
             ORDER BY last_visit_time DESC LIMIT 20000
             """
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            log.error("history query: \(String(cString: sqlite3_errmsg(db)), privacy: .public)")
+            return []
+        }
         defer { sqlite3_finalize(statement) }
         var items: [Item] = []
         while sqlite3_step(statement) == SQLITE_ROW {

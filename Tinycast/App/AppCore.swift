@@ -401,6 +401,7 @@ final class AppCore {
             calendarCoordinator.applyEnabled()
             emojiCoordinator.applyEnabled()
             currencyRates.start()
+            BraveIndex.shared.prewarm()
             updateChecker.onUpdateAvailable = { [weak self] in self?.updateCoordinator.offer($0) }
             updateCoordinator.applyAutomaticChecking()
             supportReminders.onDue = { [weak self] in self?.supportCoordinator.presentIfDue() }
