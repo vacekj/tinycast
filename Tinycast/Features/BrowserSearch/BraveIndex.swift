@@ -26,16 +26,22 @@ final class BraveIndex {
         /// Tabs only: Brave's window and tab ids, for focusing the tab rather than reopening it.
         var windowID: Int = 0
         var tabID: Int = 0
+        /// 1-based position in its window when loaded; checked against `tabID` before use.
+        var tabIndex: Int = 0
         var visits: Int = 0
         /// Folded title and URL, so matching never re-folds on a keystroke.
         let haystack: String
 
-        init(source: Source, title: String, url: String, windowID: Int = 0, tabID: Int = 0, visits: Int = 0) {
+        init(
+            source: Source, title: String, url: String, windowID: Int = 0, tabID: Int = 0, tabIndex: Int = 0,
+            visits: Int = 0
+        ) {
             self.source = source
             self.title = title
             self.url = url
             self.windowID = windowID
             self.tabID = tabID
+            self.tabIndex = tabIndex
             self.visits = visits
             haystack = BraveIndex.fold(title + " " + url)
         }
@@ -105,25 +111,31 @@ final class BraveIndex {
         NSWorkspace.shared.open([url], withApplicationAt: brave, configuration: NSWorkspace.OpenConfiguration())
     }
 
+    /// Brave's ids are text, so they are compared as text. Two Apple Events in the common case:
+    /// check the remembered slot, then select it. Brave comes
+    /// forward through `NSRunningApplication`, which is quicker than an AppleScript `activate`.
     private func focusTab(_ item: Item) -> Bool {
         let source = """
             tell application id "\(Self.bundleID)"
                 set w to window id \(item.windowID)
-                set i to 0
-                repeat with t in tabs of w
-                    set i to i + 1
-                    if id of t is \(item.tabID) then
-                        set active tab index of w to i
-                        exit repeat
-                    end if
-                end repeat
+                set i to \(item.tabIndex)
+                if i is 0 or i > (count tabs of w) or ((id of tab i of w) as text) is not "\(item.tabID)" then
+                    set ids to id of tabs of w
+                    set i to 0
+                    repeat with k from 1 to count ids
+                        if ((item k of ids) as text) is "\(item.tabID)" then set i to k
+                    end repeat
+                    if i is 0 then error "tab gone"
+                end if
+                set active tab index of w to i
                 set index of w to 1
-                activate
             end tell
             """
         var error: NSDictionary?
         NSAppleScript(source: source)?.executeAndReturnError(&error)
-        return error == nil
+        guard error == nil else { return false }
+        NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).first?.activate()
+        return true
     }
 
     // MARK: - Loading
@@ -162,31 +174,43 @@ final class BraveIndex {
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty else {
             return []
         }
-        // One flat list, fields separated by tabs and records by newlines: one Apple Event in all.
+        // Whole-list property reads: four Apple Events per window, not four per tab.
         let source = """
-            set sep to character id 9
-            set nl to character id 10
-            set out to ""
             tell application id "\(bundleID)"
+                set out to {}
                 repeat with w in windows
-                    set wid to id of w
-                    repeat with t in tabs of w
-                        set out to out & wid & sep & (id of t) & sep & (URL of t) & sep & (title of t) & nl
-                    end repeat
+                    set end of out to {id of w, id of tabs of w, URL of tabs of w, title of tabs of w}
                 end repeat
+                return out
             end tell
-            return out
             """
         var error: NSDictionary?
-        guard let text = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue else {
+        guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error), error == nil else {
             log.error("tabs failed: \(String(describing: error), privacy: .public)")
             return []
         }
-        return text.split(separator: "\n").compactMap { line in
-            let fields = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
-            guard fields.count == 4, let window = Int(fields[0]), let tab = Int(fields[1]) else { return nil }
-            return Item(source: .tab, title: fields[3], url: fields[2], windowID: window, tabID: tab)
+        func list(_ descriptor: NSAppleEventDescriptor?) -> [NSAppleEventDescriptor] {
+            guard let descriptor, descriptor.numberOfItems > 0 else { return [] }
+            return (1...descriptor.numberOfItems).compactMap { descriptor.atIndex($0) }
         }
+        // Ids past 2^29 come back as reals or text depending on the build; read them as numbers.
+        func number(_ descriptor: NSAppleEventDescriptor?) -> Int {
+            guard let descriptor else { return 0 }
+            if let text = descriptor.stringValue, let value = Double(text) { return Int(value) }
+            return Int(descriptor.int32Value)
+        }
+        var items: [Item] = []
+        for window in list(result) {
+            let windowID = number(window.atIndex(1))
+            let ids = list(window.atIndex(2)), urls = list(window.atIndex(3)), titles = list(window.atIndex(4))
+            for index in ids.indices where index < urls.count && index < titles.count {
+                items.append(
+                    Item(
+                        source: .tab, title: titles[index].stringValue ?? "", url: urls[index].stringValue ?? "",
+                        windowID: windowID, tabID: number(ids[index]), tabIndex: index + 1))
+            }
+        }
+        return items
     }
 
     nonisolated private static func profiles() -> [URL] {
